@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityCounts, agentActivity, awaitingResponseCount, filterForest, forestActivityCounts, treeActivities, agentNode, buildAgentForest, canArchive, canDismiss, dismissibleIds, formatAgentTitle, isHidden, parentOf, titleParts, type AgentNode, type DashboardAgent } from "../shared/agent-tree";
+import { activityCounts, agentActivity, awaitingResponseCount, filterForest, forestActivityCounts, treeActivities, agentNode, buildAgentForest, canArchive, canDismiss, dashboardAgent, dismissibleIds, formatAgentTitle, isHidden, parentOf, sameDashboardAgent, titleParts, type AgentNode, type DashboardAgent } from "../shared/agent-tree";
 import { PROVIDER_LOGOS, providerIcon } from "../shared/provider-icons";
 
 const PARENT = "paseo.parent-agent-id";
@@ -45,6 +45,18 @@ describe("parentOf", () => {
   it("is undefined without a parent or with an empty one", () => {
     expect(parentOf(agent("c"))).toBeUndefined();
     expect(parentOf(child("c", ""))).toBeUndefined();
+  });
+});
+
+describe("sameDashboardAgent", () => {
+  it("ignores snapshot fields the dashboard does not show", () => {
+    const updated = { ...agent("a"), updatedAt: "2026-10-30T02:00:00Z", lastUsage: { inputTokens: 5 } };
+    expect(sameDashboardAgent(agent("a"), updated)).toBe(true);
+    expect(dashboardAgent(updated)).not.toHaveProperty("updatedAt");
+  });
+
+  it.each<Partial<DashboardAgent>>([{ status: "running" }, { title: "New" }, { model: "m" }, { currentModeId: "plan" }, { effectiveThinkingOptionId: "high" }, { workspaceId: "wks_b" }, { archivedAt: at(1) }, { requiresAttention: true }, { attentionReason: "error" }, { pendingPermissions: [{}] }, { labels: { role: "qa" } }])("sees a change of %o", (over) => {
+    expect(sameDashboardAgent(agent("a"), agent("a", over))).toBe(false);
   });
 });
 

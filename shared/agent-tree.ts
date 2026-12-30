@@ -54,6 +54,16 @@ export interface RosterTeam {
   roles: { name: string; provider: string; model: string; workspaceId: string | null }[];
 }
 
+/** Only the fields the dashboard shows, so changes elsewhere in the snapshot (usage, timestamps) don't redraw it. */
+export function dashboardAgent(agent: DashboardAgent): DashboardAgent {
+  const { id, workspaceId, provider, model, title, status, currentModeId, thinkingOptionId, effectiveThinkingOptionId, parentAgentId, labels, archivedAt, requiresAttention, attentionReason, pendingPermissions, createdAt } = agent;
+  return { id, workspaceId, provider, model, title, status, currentModeId, thinkingOptionId, effectiveThinkingOptionId, parentAgentId, labels, archivedAt, requiresAttention, attentionReason, pendingPermissions, createdAt };
+}
+
+export function sameDashboardAgent(a: DashboardAgent, b: DashboardAgent): boolean {
+  return JSON.stringify(dashboardAgent(a)) === JSON.stringify(dashboardAgent(b));
+}
+
 /** Roots that started other agents, and roots that did not. */
 export interface AgentForest {
   trees: AgentNode[];

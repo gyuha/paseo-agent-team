@@ -8,7 +8,8 @@ import { CLAUDE_LOCAL_SETTINGS, needsCreateAgentPermission, needsRunPermission, 
 import { orchestratorPrompt, teamChangedMessage } from "../shared/prompt";
 import { extractInstructions, extractProposal, INSTRUCTIONS_JSON_SCHEMA, instructionsPrompt, plannerPrompt, teamEditPrompt, TEAM_JSON_SCHEMA } from "../shared/proposal";
 import { plannerWorkspace, teamWorkspaceId, type ProjectRef } from "../shared/projects";
-import type { teamApplyRpc, teamDeleteRpc, teamInstructionsImproveRpc, teamInstructionsProposalRpc, teamPendingProposalRpc, teamProjectsRpc, teamProposalCancelRpc, teamProposalRpc, teamProposeRpc, teamReadRpc, teamReconnectRpc, teamRestartOrchestratorRpc, teamRestoreRpc, teamEditProposalRpc, teamEditProposeRpc, teamRosterRpc, teamShareRpc, teamUnshareRpc } from "../shared/rpc";
+import type { teamApplyRpc, teamDeleteRpc, teamInstructionsImproveRpc, teamInstructionsProposalRpc, teamPendingProposalRpc, teamProjectsRpc, teamProposalCancelRpc, teamProposalRpc, teamProposeRpc, teamReadRpc, teamReconnectRpc, teamRestartOrchestratorRpc, teamRestoreRpc, teamEditProposalRpc, teamEditProposeRpc, teamRosterRpc, teamShareRpc, teamSubagentsRpc, teamUnshareRpc } from "../shared/rpc";
+import { subagentsFromTimeline } from "../shared/subagents";
 import { checkTeam, parseTeam, serializeTeam, TEAM_FILE, type Team } from "../shared/team";
 import { isHome, isSharedWith, legacyWorkspacesOf, otherTeams, sameTeamFiles, shareTeam, teamAtHome, teamFileFor, teamFileWorkspaces, teamIn, teamWorkspaces, unshareTeam, workspaceOwnerOf, TEAMS_DIR, workspaceClashes, workspacesOfOtherTeams, type TeamFile } from "../shared/team-files";
 import { agentFeaturesOf, catalogFrom, roleModes, agentModeOf, type AgentFeatures, validateTeam, type ProviderEntry } from "../shared/validate";
@@ -133,6 +134,11 @@ export async function reconnectTeam({ projectId, file, workspaceId }: RpcInput<t
   if (taken.some((name) => key(name) === key(title))) return { ok: false, errors: [`Workspace "${title}" belongs to another team.`] };
   for (const { file, team } of own) await writeFile(join(project.root, file), serializeTeam(unshareTeam({ ...team, orchestrator: { ...team.orchestrator, workspace: title } }, title)), "utf8");
   return { ok: true, files: own.map((entry) => entry.file) };
+}
+
+export async function teamSubagents({ agentId }: RpcInput<typeof teamSubagentsRpc>, { paseo }: PluginHandlerContext): Promise<RpcOutput<typeof teamSubagentsRpc>> {
+  const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200 });
+  return subagentsFromTimeline(agentId, page.entries);
 }
 
 export async function teamRoster({ workspaceId }: RpcInput<typeof teamRosterRpc>, { paseo }: PluginHandlerContext): Promise<RpcOutput<typeof teamRosterRpc>> {
