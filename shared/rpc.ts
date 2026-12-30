@@ -240,3 +240,19 @@ export const teamUnshareRpc = defineRpc({
     z.object({ ok: z.literal(true), files: z.array(z.string()), archived: z.array(z.string()), failures: z.array(z.string()) }),
   ]),
 });
+
+/** The provider sub-agents in the last part of an agent's timeline. The server reads it, since a timeline page can be hundreds of kilobytes. */
+export const teamSubagentsRpc = defineRpc({
+  name: "team.subagents",
+  input: z.object({ agentId: z.string() }),
+  output: z.array(z.object({
+    id: z.string(),
+    parentAgentId: z.string(),
+    parentSubagentId: z.string().nullable(),
+    title: z.string().nullable(),
+    description: z.string().nullable(),
+    status: z.enum(["running", "completed", "failed", "canceled"]),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })),
+});

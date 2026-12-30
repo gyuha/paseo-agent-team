@@ -35,6 +35,9 @@ export function applySubagentUpdate(current: Record<string, ProviderSubagent>, p
     const agent = record(value.subagent);
     if (!agent || typeof agent.id !== "string" || typeof agent.parentAgentId !== "string" || typeof agent.createdAt !== "string" || typeof agent.updatedAt !== "string" || !["running", "completed", "failed", "canceled"].includes(String(agent.status))) return current;
     const next: ProviderSubagent = { id: agent.id, parentAgentId: agent.parentAgentId, parentSubagentId: nullableText(agent.parentSubagentId), title: nullableText(agent.title), description: nullableText(agent.description), status: statusOf(agent.status), createdAt: agent.createdAt, updatedAt: agent.updatedAt };
+    const previous = current[keyOf(next)];
+    // While it runs only updatedAt moves, and nothing shows that; the same object back means no redraw.
+    if (previous?.status === "running" && JSON.stringify({ ...previous, updatedAt: next.updatedAt }) === JSON.stringify(next)) return current;
     return { ...current, [keyOf(next)]: next };
   }
   if (typeof value?.parentAgentId !== "string" || typeof value.subagentId !== "string") return current;
@@ -47,6 +50,7 @@ export function applySubagentUpdate(current: Record<string, ProviderSubagent>, p
   }
   if (value.kind === "timeline" && typeof value.timestamp === "string") {
     const previous = current[key];
+    if (previous?.status === "running") return current;
     const agent: ProviderSubagent = previous ?? { id: value.subagentId, parentAgentId: value.parentAgentId, parentSubagentId: null, title: null, description: null, status: "running", createdAt: value.timestamp, updatedAt: value.timestamp };
     return { ...current, [key]: { ...agent, status: "running", updatedAt: value.timestamp } };
   }

@@ -8,6 +8,7 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Press
 import { withAlpha } from "../shared/color";
 import { activityCounts, awaitingResponseCount, filterForest, forestActivityCounts, type ActivityFilter, type AgentForest, type AgentNode } from "../shared/agent-tree";
 import { messages } from "./i18n";
+import { Looping, LOOPS } from "./Looping";
 import { teamDeleteRpc, teamProjectsRpc, teamReconnectRpc, teamRestoreRpc } from "../shared/rpc";
 import { AgentDashboardView, ClosedControls, DEFAULT_STATE, DensityToggle, useAgentsRefresh, useDashboardAgents, useDashboardData, type DashboardState } from "./AgentDashboard";
 import { Button, PROJECT_TEAMS_KEY, styles, TeamEditor } from "./TeamPanel";
@@ -45,13 +46,8 @@ function AwaitingBadge({ count, colors, label }: { count: number; colors: Sideba
   }, []);
   const pulsing = count > 0 && !reduceMotion;
   useEffect(() => {
-    if (!pulsing) return;
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 1400, easing: Easing.out(Easing.ease), useNativeDriver: native }),
-        Animated.delay(400),
-      ]),
-    );
+    if (!pulsing || !native) return;
+    const animation = Animated.loop(Animated.timing(pulse, { toValue: 1, duration: LOOPS.pulse.duration, easing: Easing.linear, useNativeDriver: true }));
     animation.start();
     return () => {
       animation.stop();
@@ -75,7 +71,11 @@ function AwaitingBadge({ count, colors, label }: { count: number; colors: Sideba
   return (
     <View accessibilityLabel={label}>
       {pulsing ? (
-        <Animated.View
+        <Looping
+          loop="pulse"
+          value={pulse}
+          // Eases out over 1.4 s, then rests for 0.4 s.
+          frames={[{ at: 0, opacity: 0.5, scale: 1 }, { at: 0.39, opacity: 0.16, scale: 1.55 }, { at: 0.78, opacity: 0, scale: 1.8 }, { at: 1, opacity: 0, scale: 1.8 }]}
           pointerEvents="none"
           style={{
             position: "absolute",
@@ -85,8 +85,6 @@ function AwaitingBadge({ count, colors, label }: { count: number; colors: Sideba
             left: 0,
             borderRadius: 10,
             backgroundColor: colors.statusWarning,
-            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }),
-            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.8] }) }],
           }}
         />
       ) : null}
@@ -101,8 +99,7 @@ function AwaitingBadge({ count, colors, label }: { count: number; colors: Sideba
 export function TeamSidebarItem({ currentScreen, openScreen, theme }: PluginSidebarItemProps) {
   const { t } = useTranslation(messages);
   useAgentsRefresh();
-  const agents = useDashboardAgents(false);
-  const count = awaitingResponseCount((agents.data?.entries ?? []).map((entry) => entry.agent));
+  const count = useDashboardAgents(false, (list) => awaitingResponseCount(list.entries.map((entry) => entry.agent))).data ?? 0;
   return (
     <SidebarRow
       icon="Users"
@@ -128,7 +125,7 @@ export function TeamScreen({ theme, layout, navigation, params, openTeamPanel }:
   const [dashState, setDashState] = useState<DashboardState>(DEFAULT_STATE);
   const dashboard = useDashboardData(dashState.showClosed);
   const [closedByProject, setClosedByProject] = useState<Record<string, string[]>>({});
-  const allAgents = useMemo(() => (dashboard.agents.data?.entries ?? []).map((entry) => entry.agent), [dashboard.agents.data]);
+  const allAgents = useMemo(() => dashboard.agents.data ?? [], [dashboard.agents.data]);
   const agentCounts = activityCounts(allAgents);
   const agentTotal = agentCounts.working + agentCounts.awaiting + agentCounts.idle;
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>(paramFilter ?? "all");

@@ -1,7 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { usePaseo, useRpc, useTabState, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { z } from "zod";
 import { withAlpha } from "../shared/color";
-import { buildAgentForest, canArchive, canDismiss, dismissibleIds, filterForest, type ActivityFilter, type AgentForest, titleParts, type AgentNode } from "../shared/agent-tree";
+import { buildAgentForest, canArchive, canDismiss, dashboardAgent, dismissibleIds, sameDashboardAgent, type DashboardAgent, filterForest, type ActivityFilter, type AgentForest, titleParts, type AgentNode } from "../shared/agent-tree";
 import {
   DASHBOARD_DENSITIES,
   DEFAULT_DENSITY,
@@ -23,15 +23,15 @@ import {
   type DashboardDensityLayout,
 } from "../shared/dashboard-density";
 import { providerIcon } from "../shared/provider-icons";
-import { teamRosterRpc } from "../shared/rpc";
+import { teamRosterRpc, teamSubagentsRpc } from "../shared/rpc";
 import {
   applySubagentUpdate,
   mergeSubagents,
   subagentAgents,
-  subagentsFromTimeline,
   type ProviderSubagent,
 } from "../shared/subagents";
 import { messages } from "./i18n";
+import { Looping, LOOPS } from "./Looping";
 
 const RED = "#ff5a5f";
 const GLOW = "#ff9a9d";
@@ -55,7 +55,7 @@ type TreeProps = {
   flow: Animated.Value;
   glow: Animated.Value;
   packet: Animated.Value;
-  phase?: Animated.AnimatedModulo<number>;
+  phase?: number;
   open?: (id: string) => void;
   caption: (node: AgentNode) => string;
   waitingLabel: string;
@@ -145,16 +145,15 @@ function Badge({
   if (node.badge === "running") {
     const dotSize = layout.showChips ? 8 : layout.autoWidth ? 6 : 7;
     return (
-      <Animated.View
+      <Looping
+        loop="flow"
+        value={flow}
+        frames={[{ at: 0, opacity: 0.45 }, { at: 0.5, opacity: 1 }, { at: 1, opacity: 0.45 }]}
         style={{
           width: dotSize,
           height: dotSize,
           borderRadius: dotSize / 2,
           backgroundColor: AMBER,
-          opacity: flow.interpolate({
-            inputRange: [0, 0.5, 1],
-            outputRange: [0.45, 1, 0.45],
-          }),
         }}
       />
     );
@@ -298,6 +297,7 @@ function Card(
     caption,
     flow,
     glow,
+    packet,
     icons,
     root,
     collapseRoot,
@@ -749,20 +749,16 @@ function Card(
     );
   }
   const peak = (layout.arrival + 1) / 2;
-  const ping =
-    phase?.interpolate({
-      inputRange: [0, layout.arrival, peak, 1],
-      outputRange: [1, 1, layout.arrivalFlash.scale, 1],
-    }) ?? 1;
-  const flash =
-    phase?.interpolate({
-      inputRange: [0, layout.arrival, peak, 1],
-      outputRange: [0, 0, layout.arrivalFlash.opacity, 0],
-    }) ?? 0;
   const flashInset = layout.autoWidth ? -1 : -2;
-  const liveCard = (
-    <Animated.View style={{ transform: [{ scale: ping }] }}>
-      <Animated.View
+  const glowing = (
+    <>
+      <Looping
+        loop="glow"
+        value={glow}
+        frames={[
+          { at: 0, opacity: layout.glowOpacity * 0.32, scale: 1 },
+          { at: 1, opacity: layout.glowOpacity * 1.28, scale: 1 + (layout.arrivalFlash.scale - 1) * (2 / 3) },
+        ]}
         pointerEvents="none"
         style={{
           position: "absolute",
@@ -779,42 +775,49 @@ function Card(
           shadowRadius: Math.max(2, layout.glowRadius * 0.6),
           shadowOffset: { width: 0, height: 0 },
           elevation: 4,
-          opacity: glow.interpolate({
-            inputRange: [0, 1],
-            outputRange: [layout.glowOpacity * 0.32, layout.glowOpacity * 1.28],
-          }),
-          transform: [
-            {
-              scale: glow.interpolate({
-                inputRange: [0, 1],
-                outputRange: [
-                  1,
-                  1 + (layout.arrivalFlash.scale - 1) * (2 / 3),
-                ],
-              }),
-            },
-          ],
         }}
       />
-      <Animated.View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          top: flashInset,
-          bottom: flashInset,
-          left: flashInset,
-          right: flashInset,
-          borderRadius: layout.borderRadius,
-          backgroundColor: GLOW,
-          shadowColor: GLOW,
-          shadowOpacity: Math.min(1, layout.glowOpacity * 5.6),
-          shadowRadius: layout.glowRadius * 1.4,
-          elevation: 8,
-          opacity: flash,
-        }}
-      />
+      {phase === undefined ? null : (
+        <Looping
+          loop="packet"
+          value={packet}
+          shift={phase}
+          frames={[
+            { at: 0, opacity: 0 },
+            { at: layout.arrival, opacity: 0 },
+            { at: peak, opacity: layout.arrivalFlash.opacity },
+            { at: 1, opacity: 0 },
+          ]}
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: flashInset,
+            bottom: flashInset,
+            left: flashInset,
+            right: flashInset,
+            borderRadius: layout.borderRadius,
+            backgroundColor: GLOW,
+            shadowColor: GLOW,
+            shadowOpacity: Math.min(1, layout.glowOpacity * 5.6),
+            shadowRadius: layout.glowRadius * 1.4,
+            elevation: 8,
+          }}
+        />
+      )}
       {card}
-    </Animated.View>
+    </>
+  );
+  const liveCard = phase === undefined ? (
+    <View>{glowing}</View>
+  ) : (
+    <Looping
+      loop="packet"
+      value={packet}
+      shift={phase}
+      frames={[{ at: 0, scale: 1 }, { at: layout.arrival, scale: 1 }, { at: peak, scale: layout.arrivalFlash.scale }, { at: 1, scale: 1 }]}
+    >
+      {glowing}
+    </Looping>
   );
   return subagentPill ? (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -840,10 +843,8 @@ function Dashes({
   const [length, setLength] = useState(0);
   const step = layout.dashLength + layout.dashGap;
   const count = Math.ceil(length / step) + 2;
-  const offset = flow.interpolate({
-    inputRange: [0, 1],
-    outputRange: reverse ? [step, 0] : [0, step],
-  });
+  const from = reverse ? step : 0;
+  const to = step - from;
   return (
     <View
       pointerEvents="none"
@@ -856,14 +857,14 @@ function Dashes({
       }
       style={{ flex: 1, overflow: "hidden" }}
     >
-      <Animated.View
+      <Looping
+        loop="flow"
+        value={flow}
+        frames={vertical ? [{ at: 0, y: from }, { at: 1, y: to }] : [{ at: 0, x: from }, { at: 1, x: to }]}
         style={{
           position: "absolute",
           flexDirection: vertical ? "column" : "row",
           ...(vertical ? { top: -step } : { left: -step }),
-          transform: [
-            vertical ? { translateY: offset } : { translateX: offset },
-          ],
         }}
       >
         {Array.from({ length: count }, (_, i) => (
@@ -878,7 +879,7 @@ function Dashes({
             }}
           />
         ))}
-      </Animated.View>
+      </Looping>
     </View>
   );
 }
@@ -925,13 +926,15 @@ function expandedTreeWidth(
 }
 
 function CommandPacket({
+  packet,
   phase,
   junction,
   center,
   colors,
   layout,
 }: {
-  phase: Animated.AnimatedModulo<number>;
+  packet: Animated.Value;
+  phase: number;
   junction: number;
   center: number;
   colors: Colors;
@@ -941,58 +944,53 @@ function CommandPacket({
   const distance = stem + Math.abs(center - junction) + branch;
   const first = (arrival * stem) / distance;
   const second = (arrival * (stem + Math.abs(center - junction))) / distance;
-  const input =
-    second > first ? [0, first, second, arrival, 1] : [0, first, arrival, 1];
-  const x =
-    second > first
-      ? [0, stem, stem, stem + branch, stem + branch]
-      : [0, stem, stem + branch, stem + branch];
-  const y =
-    second > first
-      ? [junction, junction, center, center, center]
-      : [junction, junction, center, center];
+  const path = [
+    { at: 0, x: 0, y: junction },
+    { at: first, x: stem, y: junction },
+    ...(second > first ? [{ at: second, x: stem, y: center }] : []),
+    { at: arrival, x: stem + branch, y: center },
+    { at: 1, x: stem + branch, y: center },
+  ];
   const half = Math.floor(signalDotSize / 2);
   return (
-    <Animated.View
-      style={{
-        position: "absolute",
-        left: -half,
-        top: -half,
-        width: signalDotSize,
-        height: signalDotSize,
-        borderRadius: Math.ceil(signalDotSize / 2),
-        backgroundColor: colors.foreground,
-        shadowColor: RED,
-        shadowOpacity: 1,
-        shadowRadius: Math.max(2, Math.round(glowRadius * 0.6)),
-        shadowOffset: { width: 0, height: 0 },
-        elevation: 5,
-        opacity: phase.interpolate({
-          inputRange: [0, 0.02, arrival, arrival + 0.01, 1],
-          outputRange: [0, 1, 1, 0, 0],
-        }),
-        transform: [
-          {
-            translateX: phase.interpolate({
-              inputRange: input,
-              outputRange: x,
-            }),
-          },
-          {
-            translateY: phase.interpolate({
-              inputRange: input,
-              outputRange: y,
-            }),
-          },
-        ],
-      }}
-    />
+    <Looping
+      loop="packet"
+      value={packet}
+      shift={phase}
+      frames={path}
+      style={{ position: "absolute", left: -half, top: -half }}
+    >
+      <Looping
+        loop="packet"
+        value={packet}
+        shift={phase}
+        frames={[
+          { at: 0, opacity: 0 },
+          { at: 0.02, opacity: 1 },
+          { at: arrival, opacity: 1 },
+          { at: arrival + 0.01, opacity: 0 },
+          { at: 1, opacity: 0 },
+        ]}
+        style={{
+          width: signalDotSize,
+          height: signalDotSize,
+          borderRadius: Math.ceil(signalDotSize / 2),
+          backgroundColor: colors.foreground,
+          shadowColor: RED,
+          shadowOpacity: 1,
+          shadowRadius: Math.max(2, Math.round(glowRadius * 0.6)),
+          shadowOffset: { width: 0, height: 0 },
+          elevation: 5,
+        }}
+      />
+    </Looping>
   );
 }
 
 function Connector({
   colors,
   flow,
+  packet,
   layout,
   junction,
   children,
@@ -1001,11 +999,12 @@ function Connector({
 }: {
   colors: Colors;
   flow: Animated.Value;
+  packet: Animated.Value;
   layout: DashboardDensityLayout;
   junction: number;
   children: AgentNode[];
   centers: Record<string, number>;
-  phases: Record<string, Animated.AnimatedModulo<number>>;
+  phases: Record<string, number>;
 }) {
   const { stem, branch } = layout;
   const positioned = children.filter(
@@ -1133,6 +1132,7 @@ function Connector({
         .map((child) => (
           <CommandPacket
             key={child.agent.id}
+            packet={packet}
             phase={phases[child.agent.id]!}
             junction={junction}
             center={centers[child.agent.id]!}
@@ -1190,21 +1190,9 @@ function Tree(props: TreeProps & { root?: boolean; collapseRoot?: boolean }) {
       offset += rowHeight;
     }
   }
-  const childKey = JSON.stringify(
-    visibleChildren.map((child) => child.agent.id),
+  const phases = Object.fromEntries(
+    visibleChildren.map((child, index) => [child.agent.id, index / visibleChildren.length]),
   );
-  const phases = useMemo(() => {
-    const ids: string[] = JSON.parse(childKey);
-    return Object.fromEntries(
-      ids.map((id, index) => [
-        id,
-        Animated.modulo(
-          Animated.add(packet, index / Math.max(1, ids.length)),
-          1,
-        ),
-      ]),
-    );
-  }, [childKey, packet]);
   const rowPadY = layout.autoWidth ? 3 : layout.showChips ? 6 : 4;
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -1235,6 +1223,7 @@ function Tree(props: TreeProps & { root?: boolean; collapseRoot?: boolean }) {
           <Connector
             colors={colors}
             flow={flow}
+            packet={packet}
             layout={layout}
             junction={height / 2}
             children={visibleChildren}
@@ -1294,45 +1283,66 @@ function AnimationAnchor({ value }: { value: Animated.Value }) {
   );
 }
 
-/** The agent list the dashboard and the sidebar badge share: one query key, one query function. */
-export function useDashboardAgents(showClosed: boolean) {
+type AgentList = Awaited<ReturnType<ReturnType<typeof usePaseo>["agents"]["list"]>>;
+
+const visibleAgents = (list: AgentList) => list.entries.map((entry) => dashboardAgent(entry.agent));
+
+/** The agent list the dashboard and the sidebar badge share: one query key, one query function. The component renders again only when what `select` returns changes. */
+export function useDashboardAgents<T>(showClosed: boolean, select: (list: AgentList) => T) {
   const paseo = usePaseo();
   return useQuery({
     queryKey: ["dashboard", "agents", showClosed],
-    queryFn: () =>
+    queryFn: (): Promise<AgentList> =>
       paseo.agents.list(
         showClosed ? { filter: { includeArchived: true } } : {},
       ),
+    select,
   });
 }
 
-/** Keeps the shared agent list fresh: agent events invalidate it at most once a second without cancelling a fetch in flight. */
+/** Keeps the shared agent list fresh: agent events that change what the dashboard shows invalidate it at most once a second without cancelling a fetch in flight. */
 export function useAgentsRefresh() {
   const paseo = usePaseo();
   const client = useQueryClient();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const queryKey = ["dashboard", "agents"];
+    const shown = (agent: DashboardAgent) =>
+      client.getQueriesData<AgentList>({ queryKey, type: "active" }).every(([, list]) => {
+        const known = list?.entries.find((entry) => entry.agent.id === agent.id);
+        return known !== undefined && sameDashboardAgent(known.agent, agent);
+      });
     const refresh = () => {
       if (timer !== null) return;
       timer = setTimeout(() => {
         timer = null;
+        // A fetch in flight may have read an older state, so fetch again once it is done.
+        if (client.isFetching({ queryKey }) > 0) return refresh();
         void client.invalidateQueries(
-          { queryKey: ["dashboard", "agents"] },
+          { queryKey },
           { cancelRefetch: false },
         );
       }, 1000);
     };
-    const off = paseo.agents.subscribe(refresh);
+    const off = paseo.agents.subscribe((update) => {
+      // A running agent reports often, mostly with nothing new to show.
+      if (update.kind === "upsert" && client.isFetching({ queryKey }) === 0 && shown(update.agent)) return;
+      refresh();
+    });
     let active = true;
     let release: (() => void) | null = null;
     void paseo.agents
       .list({ subscribe: {} })
       .then(({ subscription }) => {
-        if (active)
-          release = () => {
-            void subscription.release();
-          };
-        else void subscription.release();
+        if (!active) {
+          void subscription.release();
+          return;
+        }
+        release = () => {
+          void subscription.release();
+        };
+        // A new snapshot comes after a reconnect, when events may have been missed.
+        subscription.subscribe({ snapshot: refresh, update() {} });
       })
       .catch(() => {});
     return () => {
@@ -1344,7 +1354,70 @@ export function useAgentsRefresh() {
   }, [paseo, client]);
 }
 
-/** Shared dashboard data: queries, subscriptions, animations and the archive mutation. Use once per screen or panel. */
+/** The values behind the live cards and connectors on native; they only run while something is live. On web Looping needs no values. */
+function useLiveAnimations(live: boolean) {
+  const active = live && Platform.OS !== "web";
+  const flow = useRef(new Animated.Value(0)).current;
+  const glow = useRef(new Animated.Value(0)).current;
+  const packet = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!active) return;
+    const animation = Animated.loop(
+      Animated.timing(packet, {
+        toValue: 1,
+        duration: LOOPS.packet.duration,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+      // A native loop starts every round from the current value.
+      packet.setValue(0);
+    };
+  }, [active, packet]);
+  useEffect(() => {
+    if (!active) return;
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(glow, {
+          toValue: 1,
+          duration: LOOPS.glow.duration,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(glow, {
+          toValue: 0,
+          duration: LOOPS.glow.duration,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    animation.start();
+    return () => animation.stop();
+  }, [active, glow]);
+  useEffect(() => {
+    if (!active) return;
+    const animation = Animated.loop(
+      Animated.timing(flow, {
+        toValue: 1,
+        duration: LOOPS.flow.duration,
+        useNativeDriver: true,
+      }),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+      // A native loop starts every round from the current value.
+      flow.setValue(0);
+    };
+  }, [active, flow]);
+  return { flow, glow, packet };
+}
+
+/** Shared dashboard data: queries, subscriptions and the archive mutation. Use once per screen or panel. */
 export function useDashboardData(showClosed: boolean) {
   const paseo = usePaseo();
   const client = useQueryClient();
@@ -1353,52 +1426,6 @@ export function useDashboardData(showClosed: boolean) {
     onSuccess: () => void client.invalidateQueries({ queryKey: ["dashboard", "agents"] }),
   });
   const [live, setLive] = useState<Record<string, ProviderSubagent>>({});
-  const flow = useRef(new Animated.Value(0)).current;
-  const glow = useRef(new Animated.Value(0)).current;
-  const packet = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.timing(packet, {
-        toValue: 1,
-        duration: 1600,
-        easing: Easing.linear,
-        useNativeDriver: Platform.OS !== "web",
-      }),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [packet]);
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(glow, {
-          toValue: 1,
-          duration: 700,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(glow, {
-          toValue: 0,
-          duration: 700,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [glow]);
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.timing(flow, {
-        toValue: 1,
-        duration: 900,
-        useNativeDriver: Platform.OS !== "web",
-      }),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [flow]);
   useEffect(() => {
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const coalesce = (fn: () => void) => {
@@ -1457,7 +1484,7 @@ export function useDashboardData(showClosed: boolean) {
     };
   }, [paseo, client]);
   useAgentsRefresh();
-  const agents = useDashboardAgents(showClosed);
+  const agents = useDashboardAgents(showClosed, visibleAgents);
   const workspaces = useQuery({
     queryKey: ["dashboard", "workspaces"],
     queryFn: () => paseo.workspaces.list(),
@@ -1485,7 +1512,7 @@ export function useDashboardData(showClosed: boolean) {
       ),
     [providers.data],
   );
-  return { paseo, agents, workspaces, archived, live, flow, glow, packet, defaultEfforts, icons };
+  return { paseo, agents, workspaces, archived, live, defaultEfforts, icons };
 }
 
 export type DashboardData = ReturnType<typeof useDashboardData>;
@@ -1609,6 +1636,8 @@ export function ClosedControls({ colors, state, setState, closedIds, pad }: { co
   );
 }
 
+const allSubagents = (results: { data?: ProviderSubagent[] }[]) => results.flatMap((result) => result.data ?? []);
+
 /** The agent trees of the given workspaces. `embedded` drops the inner vertical scroller so it can sit inside another scroll view. */
 export function AgentDashboardView(props: {
   data: DashboardData;
@@ -1627,7 +1656,7 @@ export function AgentDashboardView(props: {
   reportForest?: (forest: AgentForest) => void;
 }) {
   const { data, workspaceIds, state, setState, colors } = props;
-  const { paseo, agents, workspaces, archived, live, flow, glow, packet, defaultEfforts, icons } = data;
+  const { paseo, agents, workspaces, archived, live, defaultEfforts, icons } = data;
   const { t } = useTranslation(messages);
   const readRoster = useRpc(teamRosterRpc);
   const roster = useQuery({
@@ -1637,31 +1666,24 @@ export function AgentDashboardView(props: {
   });
   const unarchivedIds = useMemo(() => {
     const scope = new Set(workspaceIds);
-    return (agents.data?.entries ?? [])
-      .map((entry) => entry.agent)
+    return (agents.data ?? [])
       .filter((agent) => scope.has(agent.workspaceId ?? "") && !agent.archivedAt)
       .map((agent) => agent.id);
   }, [agents.data, workspaceIds]);
-  const subagents = useQuery({
-    queryKey: ["dashboard", "subagents", unarchivedIds],
-    queryFn: async () => {
-      const results = await Promise.allSettled(
-        unarchivedIds.map(async (id) => {
-          const page = await paseo.agents
-            .ref(id)
-            .timeline.refetch({ direction: "tail", limit: 200 });
-          return subagentsFromTimeline(id, page.entries);
-        }),
-      );
-      return results.flatMap((result) =>
-        result.status === "fulfilled" ? result.value : [],
-      );
-    },
+  const readSubagents = useRpc(teamSubagentsRpc);
+  const subagents = useQueries({
+    queries: unarchivedIds.map((agentId) => ({
+      queryKey: ["dashboard", "subagents", agentId],
+      queryFn: () => readSubagents({ agentId }),
+      // Live events keep an open dashboard current: read again when it opens, not on every return to the window.
+      staleTime: 60_000,
+      refetchOnMount: "always" as const,
+    })),
+    combine: allSubagents,
   });
   const fullForest = useMemo(() => {
-    const parentAgents =
-      agents.data?.entries.map((entry) => entry.agent) ?? [];
-    const merged = mergeSubagents(subagents.data ?? [], live);
+    const parentAgents = agents.data ?? [];
+    const merged = mergeSubagents(subagents, live);
     return buildAgentForest(
       [...parentAgents, ...subagentAgents(merged, parentAgents)],
       workspaceIds,
@@ -1669,7 +1691,7 @@ export function AgentDashboardView(props: {
     );
   }, [
     agents.data,
-    subagents.data,
+    subagents,
     live,
     workspaceIds,
     state,
@@ -1682,6 +1704,7 @@ export function AgentDashboardView(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullForest]);
   const forest = useMemo(() => filterForest(fullForest, activityFilter), [fullForest, activityFilter]);
+  const { flow, glow, packet } = useLiveAnimations([...forest.trees, ...forest.solo].some((node) => node.live || node.delegating));
   const closedIds = dismissibleIds(fullForest);
   const closedKey = closedIds.join("\n");
   const { reportClosed } = props;

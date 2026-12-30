@@ -66,6 +66,13 @@ describe("applySubagentUpdate", () => {
     expect(next["a1:s1"]).toEqual(sub({ status: "running", updatedAt: T1 }));
   });
 
+  it("returns the same object while a running sub-agent only reports activity", () => {
+    const current = keyed(sub());
+    expect(applySubagentUpdate(current, { kind: "timeline", parentAgentId: "a1", subagentId: "s1", timestamp: T1 })).toBe(current);
+    expect(applySubagentUpdate(current, { kind: "upsert", subagent: sub({ updatedAt: T1 }) })).toBe(current);
+    expect(applySubagentUpdate(current, { kind: "upsert", subagent: sub({ description: "Other" }) })).not.toBe(current);
+  });
+
   it("adds a minimal running entry for an unknown sub-agent on a timeline event", () => {
     const next = applySubagentUpdate({}, { kind: "timeline", parentAgentId: "a1", subagentId: "s9", timestamp: T1 });
     expect(next["a1:s9"]).toEqual({ id: "s9", parentAgentId: "a1", parentSubagentId: null, title: null, description: null, status: "running", createdAt: T1, updatedAt: T1 });
