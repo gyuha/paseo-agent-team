@@ -1312,29 +1312,37 @@ export function useAgentsRefresh() {
         const known = list?.entries.find((entry) => entry.agent.id === agent.id);
         return known !== undefined && sameDashboardAgent(known.agent, agent);
       });
-    const refresh: Parameters<typeof paseo.agents.subscribe>[0] = (update) => {
+    const refresh = () => {
       if (timer !== null) return;
-      // A running agent reports often, mostly with nothing new to show. A fetch in flight may still return an older state, so then refresh anyway.
-      if (update.kind === "upsert" && client.isFetching({ queryKey }) === 0 && shown(update.agent)) return;
       timer = setTimeout(() => {
         timer = null;
+        // A fetch in flight may have read an older state, so fetch again once it is done.
+        if (client.isFetching({ queryKey }) > 0) return refresh();
         void client.invalidateQueries(
           { queryKey },
           { cancelRefetch: false },
         );
       }, 1000);
     };
-    const off = paseo.agents.subscribe(refresh);
+    const off = paseo.agents.subscribe((update) => {
+      // A running agent reports often, mostly with nothing new to show.
+      if (update.kind === "upsert" && client.isFetching({ queryKey }) === 0 && shown(update.agent)) return;
+      refresh();
+    });
     let active = true;
     let release: (() => void) | null = null;
     void paseo.agents
       .list({ subscribe: {} })
       .then(({ subscription }) => {
-        if (active)
-          release = () => {
-            void subscription.release();
-          };
-        else void subscription.release();
+        if (!active) {
+          void subscription.release();
+          return;
+        }
+        release = () => {
+          void subscription.release();
+        };
+        // A new snapshot comes after a reconnect, when events may have been missed.
+        subscription.subscribe({ snapshot: refresh, update() {} });
       })
       .catch(() => {});
     return () => {
@@ -1363,7 +1371,11 @@ function useLiveAnimations(live: boolean) {
       }),
     );
     animation.start();
-    return () => animation.stop();
+    return () => {
+      animation.stop();
+      // A native loop starts every round from the current value.
+      packet.setValue(0);
+    };
   }, [active, packet]);
   useEffect(() => {
     if (!active) return;
@@ -1396,7 +1408,11 @@ function useLiveAnimations(live: boolean) {
       }),
     );
     animation.start();
-    return () => animation.stop();
+    return () => {
+      animation.stop();
+      // A native loop starts every round from the current value.
+      flow.setValue(0);
+    };
   }, [active, flow]);
   return { flow, glow, packet };
 }
